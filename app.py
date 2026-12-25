@@ -1,5 +1,6 @@
 import logging
 import os
+from functools import lru_cache
 
 import gradio as gr
 import spaces
@@ -35,37 +36,42 @@ def normalize_history(history):
     return normalized
 
 
+@lru_cache(maxsize=1)
+def load_model():
+    logger.info("Loading model/tokenizer: %s", MODEL_ID)
+    tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, trust_remote_code=True)
+    model = AutoModelForCausalLM.from_pretrained(
+        MODEL_ID,
+        torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+        low_cpu_mem_usage=True,
+        trust_remote_code=True,
+    )
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model.to(device)
+    model.eval()
+    logger.info("Model loaded on %s", device)
+    return tokenizer, model, device
+
+
 @spaces.GPU(duration=120)
-def generate_response(message, history, max_new_tokens=512):
+def generate_response(message, history, max_new_tokens=256):
     if not isinstance(message, str) or not message.strip():
         return "Lütfen bir mesaj yaz."
 
-    model = tokenizer = inputs = output = None
     try:
-        logger.info("Loading model %s for inference", MODEL_ID)
-        tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, trust_remote_code=True)
-        model = AutoModelForCausalLM.from_pretrained(
-            MODEL_ID,
-            torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
-            low_cpu_mem_usage=True,
-            trust_remote_code=True,
-        )
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        model.to(device)
-        model.eval()
-
+        tokenizer, model, device = load_model()
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
         messages.extend(normalize_history(history))
         messages.append({"role": "user", "content": message.strip()})
 
         if not getattr(tokenizer, "chat_template", None):
-            raise RuntimeError("Model tokenizer içinde chat_template bulunamadı.")
+            raise RuntimeError("Tokenizer chat_template tanımlı değil.")
 
         prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-        inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=4096)
+        inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=2048)
         inputs = {key: value.to(device) for key, value in inputs.items()}
+        token_limit = max(32, min(512, int(max_new_tokens)))
 
-        token_limit = max(64, min(1024, int(max_new_tokens)))
         with torch.inference_mode():
             output = model.generate(
                 **inputs,
@@ -79,21 +85,20 @@ def generate_response(message, history, max_new_tokens=512):
                 eos_token_id=tokenizer.eos_token_id,
             )
 
-        answer = tokenizer.decode(
-            output[0][inputs["input_ids"].shape[-1]:], skip_special_tokens=True
-        ).strip()
-        return answer or "Model boş yanıt üretti. Soruyu farklı şekilde yazıp tekrar deneyin."
-
-    except torch.cuda.OutOfMemoryError:
-        logger.exception("CUDA out of memory during inference")
-        return "GPU belleği yetmedi. Daha kısa bir soru veya daha düşük yanıt uzunluğu deneyin."
-    except Exception:
-        logger.exception("Inference failed")
-        return "Model yanıt üretirken hata oluştu. Space yöneticisi loglardan ayrıntıyı görebilir."
-    finally:
-        del model, tokenizer, inputs, output
+        answer = tokenizer.decode(output[0][inputs["input_ids"].shape[-1]:], skip_special_tokens=True).strip()
+        del inputs, output
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+        return answer or "Model boş yanıt üretti. Soruyu farklı şekilde deneyin."
+
+    except torch.cuda.OutOfMemoryError:
+        logger.exception("CUDA OOM")
+        return "GPU belleği doldu (CUDA OOM). Kısa bir soru ve 128 token yanıt sınırı deneyin."
+    except Exception as exc:
+        logger.exception("Inference failed")
+        # Include concise exception type/message so the user can report the real cause.
+        detail = str(exc).replace("\n", " ")[:240]
+        return f"Çıkarım hatası: {type(exc).__name__}: {detail or 'Ayrıntı loglarda.'}"
 
 
 def respond(text, history, limit):
@@ -112,20 +117,14 @@ with gr.Blocks(title="VİZYON Ollama | ZeroGPU", theme=gr.themes.Soft()) as demo
         "# 🚀 VİZYON Ollama\n"
         "Hugging Face ZeroGPU üzerinde sohbet demosu.\n"
         f"**Model:** {MODEL_ID}\n\n"
-        "Yanıtlar harici model checkpoint'i üzerinden üretilir; "
-        "Space kendi eğitilmiş VİZYON ağırlıklarını kullanıyorsa MODEL_ID ile ayarlanmalıdır."
+        "Not: Şu an demo varsayılan olarak Qwen2.5 kullanır; kendi VİZYON checkpoint'iniz MODEL_ID ile bağlanabilir."
     )
     chatbot = gr.Chatbot(type="messages", height=480, label="Sohbet")
-    message = gr.Textbox(
-        label="Mesajınız",
-        placeholder="Mesajınızı yazın, ardından Gönder'e basın…",
-        lines=2,
-    )
-    max_tokens = gr.Slider(64, 1024, value=512, step=64, label="Yanıt uzunluğu (token)")
+    message = gr.Textbox(label="Mesajınız", placeholder="Mesajınızı yazın…", lines=2)
+    max_tokens = gr.Slider(32, 512, value=256, step=32, label="Yanıt uzunluğu (token)")
     with gr.Row():
         send = gr.Button("📨 Gönder", variant="primary")
         clear = gr.Button("Sohbeti temizle")
-
     send.click(respond, [message, chatbot, max_tokens], [message, chatbot])
     message.submit(respond, [message, chatbot, max_tokens], [message, chatbot])
     clear.click(lambda: [], outputs=chatbot)
