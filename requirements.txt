@@ -3,3 +3,4 @@ transformers>=4.44.0
 torch
 spaces
 huggingface_hub==0.26.2
+pydantic==2.10.6
