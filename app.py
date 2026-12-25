@@ -10,7 +10,8 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("vizyon-space")
 
-MODEL_ID = os.environ.get("MODEL_ID", "Qwen/Qwen2.5-1.5B-Instruct")
+# Smaller default model is more practical on limited ZeroGPU quotas.
+MODEL_ID = os.environ.get("MODEL_ID", "Qwen/Qwen2.5-0.5B-Instruct")
 SYSTEM_PROMPT = (
     "Sen VİZYON 2027 yapay zekâ asistanısın. Türkçe yanıt ver; "
     "açık, doğru ve yardımcı ol. Bilmediğin şeyleri uydurma. "
@@ -33,7 +34,8 @@ def normalize_history(history):
                 normalized.append({"role": "user", "content": str(user_text)})
             if assistant_text:
                 normalized.append({"role": "assistant", "content": str(assistant_text)})
-    return normalized
+    # Keep only the latest few turns to limit tokenization and inference time.
+    return normalized[-6:]
 
 
 @lru_cache(maxsize=1)
@@ -53,8 +55,8 @@ def load_model():
     return tokenizer, model, device
 
 
-@spaces.GPU(duration=120)
-def generate_response(message, history, max_new_tokens=256):
+@spaces.GPU(duration=60)
+def generate_response(message, history, max_new_tokens=128):
     if not isinstance(message, str) or not message.strip():
         return "Lütfen bir mesaj yaz."
 
@@ -68,9 +70,9 @@ def generate_response(message, history, max_new_tokens=256):
             raise RuntimeError("Tokenizer chat_template tanımlı değil.")
 
         prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-        inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=2048)
+        inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=1024)
         inputs = {key: value.to(device) for key, value in inputs.items()}
-        token_limit = max(32, min(512, int(max_new_tokens)))
+        token_limit = max(32, min(192, int(max_new_tokens)))
 
         with torch.inference_mode():
             output = model.generate(
@@ -93,10 +95,9 @@ def generate_response(message, history, max_new_tokens=256):
 
     except torch.cuda.OutOfMemoryError:
         logger.exception("CUDA OOM")
-        return "GPU belleği doldu (CUDA OOM). Kısa bir soru ve 128 token yanıt sınırı deneyin."
+        return "GPU belleği doldu. Daha kısa bir soru deneyin."
     except Exception as exc:
         logger.exception("Inference failed")
-        # Include concise exception type/message so the user can report the real cause.
         detail = str(exc).replace("\n", " ")[:240]
         return f"Çıkarım hatası: {type(exc).__name__}: {detail or 'Ayrıntı loglarda.'}"
 
@@ -117,11 +118,11 @@ with gr.Blocks(title="VİZYON Ollama | ZeroGPU", theme=gr.themes.Soft()) as demo
         "# 🚀 VİZYON Ollama\n"
         "Hugging Face ZeroGPU üzerinde sohbet demosu.\n"
         f"**Model:** {MODEL_ID}\n\n"
-        "Not: Şu an demo varsayılan olarak Qwen2.5 kullanır; kendi VİZYON checkpoint'iniz MODEL_ID ile bağlanabilir."
+        "Bu demo HF Hub modelini kullanır; VİZYON'un kendi eğitilmiş checkpoint'i değildir."
     )
     chatbot = gr.Chatbot(type="messages", height=480, label="Sohbet")
     message = gr.Textbox(label="Mesajınız", placeholder="Mesajınızı yazın…", lines=2)
-    max_tokens = gr.Slider(32, 512, value=256, step=32, label="Yanıt uzunluğu (token)")
+    max_tokens = gr.Slider(32, 192, value=128, step=32, label="Yanıt uzunluğu (token)")
     with gr.Row():
         send = gr.Button("📨 Gönder", variant="primary")
         clear = gr.Button("Sohbeti temizle")
