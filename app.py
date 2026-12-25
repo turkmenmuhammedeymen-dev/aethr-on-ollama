@@ -18,12 +18,10 @@ SYSTEM_PROMPT = (
 
 
 def normalize_history(history):
-    """Convert Gradio message history or legacy tuples into chat-template messages."""
     normalized = []
     for item in history or []:
         if isinstance(item, dict):
-            role = item.get("role")
-            content = item.get("content", "")
+            role, content = item.get("role"), item.get("content", "")
             if role in ("user", "assistant") and isinstance(content, (str, int, float)):
                 content = str(content).strip()
                 if content:
@@ -63,15 +61,8 @@ def generate_response(message, history, max_new_tokens=512):
         if not getattr(tokenizer, "chat_template", None):
             raise RuntimeError("Model tokenizer içinde chat_template bulunamadı.")
 
-        prompt = tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
-        )
-        inputs = tokenizer(
-            prompt,
-            return_tensors="pt",
-            truncation=True,
-            max_length=4096,
-        )
+        prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=4096)
         inputs = {key: value.to(device) for key, value in inputs.items()}
 
         token_limit = max(64, min(1024, int(max_new_tokens)))
@@ -89,8 +80,7 @@ def generate_response(message, history, max_new_tokens=512):
             )
 
         answer = tokenizer.decode(
-            output[0][inputs["input_ids"].shape[-1]:],
-            skip_special_tokens=True,
+            output[0][inputs["input_ids"].shape[-1]:], skip_special_tokens=True
         ).strip()
         return answer or "Model boş yanıt üretti. Soruyu farklı şekilde yazıp tekrar deneyin."
 
@@ -126,10 +116,17 @@ with gr.Blocks(title="VİZYON Ollama | ZeroGPU", theme=gr.themes.Soft()) as demo
         "Space kendi eğitilmiş VİZYON ağırlıklarını kullanıyorsa MODEL_ID ile ayarlanmalıdır."
     )
     chatbot = gr.Chatbot(type="messages", height=480, label="Sohbet")
-    message = gr.Textbox(label="Mesajınız", placeholder="Bir mesaj yazın…", lines=2)
+    message = gr.Textbox(
+        label="Mesajınız",
+        placeholder="Mesajınızı yazın, ardından Gönder'e basın…",
+        lines=2,
+    )
     max_tokens = gr.Slider(64, 1024, value=512, step=64, label="Yanıt uzunluğu (token)")
-    clear = gr.Button("Sohbeti temizle")
+    with gr.Row():
+        send = gr.Button("📨 Gönder", variant="primary")
+        clear = gr.Button("Sohbeti temizle")
 
+    send.click(respond, [message, chatbot, max_tokens], [message, chatbot])
     message.submit(respond, [message, chatbot, max_tokens], [message, chatbot])
     clear.click(lambda: [], outputs=chatbot)
 
