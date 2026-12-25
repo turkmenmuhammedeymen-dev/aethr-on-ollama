@@ -1,0 +1,38 @@
+name: Deploy to Hugging Face Space
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade huggingface_hub
+      - name: Upload app files to Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+          token = os.environ.get("HF_TOKEN")
+          if not token:
+              raise RuntimeError("HF_TOKEN GitHub Actions secret is missing.")
+          HfApi(token=token).upload_folder(
+              repo_id="vizyon2027/vizyon-ollama",
+              repo_type="space",
+              folder_path=".",
+              allow_patterns=["app.py", "requirements.txt", "packages.txt", "README.md"],
+              commit_message="Deploy app from GitHub Actions",
+          )
+          print("Upload complete; Space rebuild should start.")
+          PY
