@@ -9,14 +9,21 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("vizyon-space")
-
-# Smaller default model is more practical on limited ZeroGPU quotas.
 MODEL_ID = os.environ.get("MODEL_ID", "Qwen/Qwen2.5-0.5B-Instruct")
-SYSTEM_PROMPT = (
-    "Sen VİZYON 2027 yapay zekâ asistanısın. Türkçe yanıt ver; "
-    "açık, doğru ve yardımcı ol. Bilmediğin şeyleri uydurma. "
-    "Kullanıcının isteğini doğrudan yanıtla ve önceki konuşmayı dikkate al."
-)
+
+BASE_PROMPT = """You are VİZYON, a helpful multilingual AI assistant.
+Understand and answer in the language the user uses unless they explicitly request another.
+Support Turkish, English, and other languages you know. Be clear, accurate, and honest;
+never invent facts. Consider the conversation history. If unsure, say so."""
+CODE_PROMPT = """You are VİZYON, an expert programming assistant.
+Help with code in Python, JavaScript, TypeScript, HTML/CSS, C/C++, Java, C#, SQL,
+Shell and other languages. Provide working, secure, maintainable code; explain it
+briefly in the user's language. When debugging, identify root cause, give a fix, and
+mention assumptions. Do not claim code was run or tested unless it actually was."""
+VISION_PROMPT = """You are VİZYON, a visual reasoning helper. This deployment currently uses
+a text-only model and cannot directly inspect uploaded images. If the user describes
+an image, help analyze that description; clearly state this limitation when asked to
+inspect an image itself. Respond in the user's language."""
 
 
 def normalize_history(history):
@@ -34,19 +41,17 @@ def normalize_history(history):
                 normalized.append({"role": "user", "content": str(user_text)})
             if assistant_text:
                 normalized.append({"role": "assistant", "content": str(assistant_text)})
-    # Keep only the latest few turns to limit tokenization and inference time.
     return normalized[-6:]
 
 
 @lru_cache(maxsize=1)
 def load_model():
     logger.info("Loading model/tokenizer: %s", MODEL_ID)
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
     model = AutoModelForCausalLM.from_pretrained(
         MODEL_ID,
         torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
         low_cpu_mem_usage=True,
-        trust_remote_code=True,
     )
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(device)
@@ -56,78 +61,77 @@ def load_model():
 
 
 @spaces.GPU(duration=60)
-def generate_response(message, history, max_new_tokens=128):
+def generate_response(message, history, task, max_new_tokens=128):
     if not isinstance(message, str) or not message.strip():
-        return "Lütfen bir mesaj yaz."
-
+        return "Please enter a message."
     try:
         tokenizer, model, device = load_model()
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        system_prompt = {
+            "Genel sohbet / çok dilli": BASE_PROMPT,
+            "Kod yazma / hata ayıklama": CODE_PROMPT,
+            "Görsel hakkında yardım": VISION_PROMPT,
+        }.get(task, BASE_PROMPT)
+        messages = [{"role": "system", "content": system_prompt}]
         messages.extend(normalize_history(history))
         messages.append({"role": "user", "content": message.strip()})
-
         if not getattr(tokenizer, "chat_template", None):
-            raise RuntimeError("Tokenizer chat_template tanımlı değil.")
-
+            raise RuntimeError("Tokenizer chat_template is missing.")
         prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=1024)
         inputs = {key: value.to(device) for key, value in inputs.items()}
         token_limit = max(32, min(192, int(max_new_tokens)))
-
         with torch.inference_mode():
             output = model.generate(
-                **inputs,
-                max_new_tokens=token_limit,
-                do_sample=True,
-                temperature=0.7,
-                top_p=0.9,
-                repetition_penalty=1.08,
+                **inputs, max_new_tokens=token_limit, do_sample=True,
+                temperature=0.7, top_p=0.9, repetition_penalty=1.08,
                 use_cache=True,
                 pad_token_id=tokenizer.pad_token_id or tokenizer.eos_token_id,
                 eos_token_id=tokenizer.eos_token_id,
             )
-
-        answer = tokenizer.decode(output[0][inputs["input_ids"].shape[-1]:], skip_special_tokens=True).strip()
+        answer = tokenizer.decode(output[0][inputs["input_ids"].shape[-1]:],
+                                 skip_special_tokens=True).strip()
         del inputs, output
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         return answer or "Model boş yanıt üretti. Soruyu farklı şekilde deneyin."
-
     except torch.cuda.OutOfMemoryError:
         logger.exception("CUDA OOM")
         return "GPU belleği doldu. Daha kısa bir soru deneyin."
     except Exception as exc:
         logger.exception("Inference failed")
-        detail = str(exc).replace("\n", " ")[:240]
+        detail = str(exc).replace("\\n", " ")[:240]
         return f"Çıkarım hatası: {type(exc).__name__}: {detail or 'Ayrıntı loglarda.'}"
 
 
-def respond(text, history, limit):
+def respond(text, history, task, limit):
     history = history or []
     if not text or not text.strip():
         return "", history
-    answer = generate_response(text, history, limit)
-    return "", history + [
-        {"role": "user", "content": text.strip()},
-        {"role": "assistant", "content": answer},
-    ]
+    answer = generate_response(text, history, task, limit)
+    return "", history + [{"role": "user", "content": text.strip()},
+                           {"role": "assistant", "content": answer}]
 
 
 with gr.Blocks(title="VİZYON Ollama | ZeroGPU", theme=gr.themes.Soft()) as demo:
     gr.Markdown(
-        "# 🚀 VİZYON Ollama\n"
-        "Hugging Face ZeroGPU üzerinde sohbet demosu.\n"
-        f"**Model:** {MODEL_ID}\n\n"
-        "Bu demo HF Hub modelini kullanır; VİZYON'un kendi eğitilmiş checkpoint'i değildir."
+        "# 🚀 VİZYON Ollama\\n"
+        "Çok dilli sohbet ve kod yardımcısı — Hugging Face ZeroGPU demosu.\\n"
+        f"**Çalışan model:** {MODEL_ID}\\n\\n"
+        "**Şeffaflık:** Bu uygulama şu an HF Hub metin modelini kullanır; VİZYON'un kendi "
+        "eğitilmiş checkpoint'i ve doğrudan görsel girdi modeli henüz bağlı değildir."
+    )
+    task = gr.Dropdown(
+        ["Genel sohbet / çok dilli", "Kod yazma / hata ayıklama", "Görsel hakkında yardım"],
+        value="Genel sohbet / çok dilli", label="Görev modu"
     )
     chatbot = gr.Chatbot(type="messages", height=480, label="Sohbet")
-    message = gr.Textbox(label="Mesajınız", placeholder="Mesajınızı yazın…", lines=2)
+    message = gr.Textbox(label="Mesajınız", placeholder="Türkçe, İngilizce veya başka bir dilde yazın…", lines=2)
     max_tokens = gr.Slider(32, 192, value=128, step=32, label="Yanıt uzunluğu (token)")
     with gr.Row():
         send = gr.Button("📨 Gönder", variant="primary")
         clear = gr.Button("Sohbeti temizle")
-    send.click(respond, [message, chatbot, max_tokens], [message, chatbot])
-    message.submit(respond, [message, chatbot, max_tokens], [message, chatbot])
+    send.click(respond, [message, chatbot, task, max_tokens], [message, chatbot])
+    message.submit(respond, [message, chatbot, task, max_tokens], [message, chatbot])
     clear.click(lambda: [], outputs=chatbot)
 
 demo.launch(server_name="0.0.0.0", server_port=7860)
