@@ -5,7 +5,8 @@ app.use(express.json({ limit: "1mb" }));
 
 const PORT = Number(process.env.PORT || 8080);
 const HF_TOKEN = process.env.HF_TOKEN || "";
-const HF_MODEL = process.env.HF_MODEL || "Qwen/Qwen2.5-0.5B-Instruct";
+const HF_MODEL = process.env.HF_MODEL || "Qwen/Qwen2.5-1.5B-Instruct";
+const VIZYON_SPACE_URL = (process.env.VIZYON_SPACE_URL || "https://vizyon2027-vizyon-ollama.hf.space").replace(/\\/$/, "");
 const HF_API_URL = process.env.HF_API_URL || "https://router.huggingface.co/v1/chat/completions";
 
 const SYSTEM_PROMPTS = {
@@ -18,7 +19,21 @@ app.get("/", (_req, res) => {
   res.json({ service: "VİZYON Back4App API", status: "ok", model: HF_MODEL, note: "Model inference is provided remotely; no model weights run in this container." });
 });
 
-app.get("/health", (_req, res) => res.status(200).json({ status: "healthy" }));
+app.get("/health", (_req, res) => res.status(200).json({ status: "healthy", provider: "VİZYON Ollama HF Space", space: VIZYON_SPACE_URL }));
+
+const requestCounts = new Map();
+app.use("/api/", (req, res, next) => {
+  const key = req.ip || req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  let row = requestCounts.get(key);
+  if (!row || now - row.start > 60000) row = { start: now, count: 0 };
+  row.count += 1; requestCounts.set(key, row);
+  if (row.count > 25) return res.status(429).json({ error: "Rate limit reached. Please wait one minute." });
+  if (requestCounts.size > 5000) for (const [k, v] of requestCounts) if (now - v.start > 60000) requestCounts.delete(k);
+  next();
+});
+
+app.get("/api/models", (_req, res) => res.json({ object: "list", data: [{ id: "vizyon-ollama", object: "model", owned_by: "VİZYON", provider: "Hugging Face Space", languages: "multilingual" }] }));
 
 app.post("/api/chat", async (req, res) => {
   try {
@@ -34,31 +49,31 @@ app.post("/api/chat", async (req, res) => {
       ? history.slice(-8).filter(x => x && ["user", "assistant"].includes(x.role) && typeof x.content === "string")
       : [];
     const messages = [{ role: "system", content: system }, ...safeHistory, { role: "user", content: message.trim().slice(0, 12000) }];
-    const response = await fetch(HF_API_URL, {
+    const task = mode === "code" ? "Kod yazma / hata ayıklama" : mode === "visual" ? "Görsel hakkında yardım" : "Genel sohbet / çok dilli";
+    const safeLimit = Math.max(32, Math.min(192, Number(max_tokens) || 128));
+    const response = await fetch(VIZYON_SPACE_URL + "/run/respond", {
       method: "POST",
-      headers: {
-        "Authorization": "Bearer " + HF_TOKEN,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: HF_MODEL,
-        messages,
-        max_tokens: Math.max(32, Math.min(768, Number(max_tokens) || 256)),
-        temperature: 0.7,
-        top_p: 0.9
-      }),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: [message.trim().slice(0, 12000), safeHistory, task, safeLimit] }),
       signal: AbortSignal.timeout(90000)
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      console.error("HF inference provider error", response.status, JSON.stringify(data).slice(0, 1200));
-      return res.status(502).json({ error: "Model provider returned an error.", provider_status: response.status });
+      console.error("VİZYON Space error", response.status, JSON.stringify(data).slice(0, 1200));
+      return res.status(502).json({ error: "VİZYON Ollama Space returned an error.", provider_status: response.status });
     }
-    const answer = data?.choices?.[0]?.message?.content;
-    if (typeof answer !== "string") {
-      return res.status(502).json({ error: "Unexpected model-provider response format." });
+    const updatedHistory = data?.data?.[1];
+    const answer = Array.isArray(updatedHistory) ? updatedHistory.slice().reverse().find(x => x && x.role === "assistant" && typeof x.content === "string")?.content : null;
+    if (typeof answer !== "string" || !answer.trim()) {
+      return res.status(502).json({ error: "Unexpected VİZYON Space response format." });
     }
-    return res.json({ answer, model: HF_MODEL, provider: "Hugging Face Inference Router" });
+    return res.json({ answer, model: "Qwen/Qwen2.5-1.5B-Instruct", provider: "VİZYON Ollama HF Space" });
+  } catch (err) {
+    console.error("Chat request failed:", err?.stack || err);
+    const status = err?.name === "TimeoutError" ? 504 : 500;
+    return res.status(status).json({ error: status === 504 ? "Model request timed out." : "Internal server error." });
+  }
+});
   } catch (err) {
     console.error("Chat request failed:", err?.stack || err);
     const status = err?.name === "TimeoutError" ? 504 : 500;
