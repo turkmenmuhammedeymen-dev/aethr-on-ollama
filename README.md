@@ -13,8 +13,10 @@ pinned: false
 # VİZYON Ollama
 
 GitHub Actions ile uygulama vizyon2027/vizyon-ollama Hugging Face Space'ine aktarılır.
-GitHub deposunda Settings → Secrets and variables → Actions bölümünde HF_TOKEN adlı,
-hedef Space'e yazma yetkisi olan Hugging Face token secret'ı tanımlanmalıdır.
+GitHub Actions için HF_TOKEN adlı, hedef Space'e yazma yetkisi olan token secret'ı gerekir.
+Back4App Container kullanırken aynı isimli HF_TOKEN değerini Back4App Environment Variables / Secrets içine
+ayrıca ekleyebilirsin. Back4App token'ı server-side Authorization: Bearer başlığıyla Space'e iletir.
+Token kimlik doğrular; ZeroGPU kotasını sıfırlamaz ve sınırsız kullanım garantisi vermez.
 Varsayılan model Qwen/Qwen2.5-1.5B-Instruct. Space Settings içinden MODEL_ID değiştirilebilir.
 Bu demo HF Hub üzerindeki bir modeli yükler; AETHRION'ın kendi checkpoint'i değildir.
 
