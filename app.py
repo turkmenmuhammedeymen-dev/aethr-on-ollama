@@ -51,7 +51,7 @@ def load_model():
     model = AutoModelForCausalLM.from_pretrained(
         MODEL_ID,
         torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
-        low_cpu_mem_usage=True,
+        low_cpu_mem_usage=False,
     )
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(device)
