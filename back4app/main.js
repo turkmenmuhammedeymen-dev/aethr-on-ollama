@@ -74,11 +74,5 @@ app.post("/api/chat", async (req, res) => {
     return res.status(status).json({ error: status === 504 ? "Model request timed out." : "Internal server error." });
   }
 });
-  } catch (err) {
-    console.error("Chat request failed:", err?.stack || err);
-    const status = err?.name === "TimeoutError" ? 504 : 500;
-    return res.status(status).json({ error: status === 504 ? "Model request timed out." : "Internal server error." });
-  }
-});
 
 app.listen(PORT, "0.0.0.0", () => console.log("VİZYON Back4App API listening on port " + PORT));
