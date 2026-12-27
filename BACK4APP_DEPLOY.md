@@ -16,12 +16,12 @@ the API and securely call a remote Hugging Face Inference endpoint.
 3. Configure container port **8080** (or ensure Back4App's assigned `PORT` is passed through).
 4. Add Environment Variables / Secrets in Back4App:
    - `HF_TOKEN`: server-side Hugging Face token with permission to call the selected inference provider/model.
-   - `HF_MODEL`: default `Qwen/Qwen2.5-0.5B-Instruct`, or a model supported by the configured provider.
+   - ``VIZYON_SPACE_URL`: default `https://vizyon2027-vizyon-ollama.hf.space` (the working VİZYON Ollama Space). `HF_MODEL` is retained for response metadata.
    - `HF_API_URL`: default Hugging Face OpenAI-compatible chat-completions router URL.
 5. Deploy and test `GET /health` and `GET /`.
 
 ## API
-`POST /api/chat` JSON body:
+`GET /api/models` lists the model. `POST /api/chat` JSON body:
 ```json
 {
   "message": "Python'da dosya nasıl okunur?",
@@ -30,7 +30,7 @@ the API and securely call a remote Hugging Face Inference endpoint.
   "max_tokens": 256
 }
 ```
-Supported modes: `chat`, `code`, `visual`. Response: `{ "answer": "...", "model": "...", "provider": "..." }`.
+Supported modes: `chat`, `code`, `visual`. Response: `{ "answer": "...", "model": "...", "provider": "..." }`. OpenAI-compatible `POST /v1/chat/completions` is also available. The gateway calls the Space `/run/respond` endpoint; model weights are not hosted in the Back4App container.
 
 ## Credentials
 Back4App Parse App ID and JavaScript Key are not required for this container API. If Parse SDK/cloud functions
