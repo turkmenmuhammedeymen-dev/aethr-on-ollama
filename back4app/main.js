@@ -48,9 +48,7 @@ async function chatHandler(req, res) {
     if (typeof message !== "string" || !message.trim()) {
       return res.status(400).json({ error: "message must be a non-empty string" });
     }
-    if (!HF_TOKEN) {
-      return res.status(503).json({ error: "Server is not configured: HF_TOKEN environment secret is missing." });
-    }
+    // HF_TOKEN is optional for a public Space; set it only for private/gated inference.
     const system = SYSTEM_PROMPTS[mode] || SYSTEM_PROMPTS.chat;
     const safeHistory = Array.isArray(history)
       ? history.slice(-8).filter(x => x && ["user", "assistant"].includes(x.role) && typeof x.content === "string")
