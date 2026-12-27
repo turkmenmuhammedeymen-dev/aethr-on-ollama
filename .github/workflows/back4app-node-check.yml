@@ -1,0 +1,19 @@
+name: Back4App Node API syntax check
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check Back4App API syntax
+        run: node --check back4app/main.js
+      - name: Check package metadata
+        run: node -e "const p=require('./back4app/package.json'); if(!p.scripts || !p.scripts.start) process.exit(1); console.log(p.name, p.scripts.start)"
