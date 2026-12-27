@@ -15,7 +15,7 @@ the API and securely call a remote Hugging Face Inference endpoint.
 2. Build from repository root using the included `Dockerfile`.
 3. Configure container port **8080** (or ensure Back4App's assigned `PORT` is passed through). The API gateway calls the public Space `/run/respond` endpoint; the Back4App container itself does not run model weights.
 4. Add Environment Variables / Secrets in Back4App:
-   - `HF_TOKEN`: optional server-side Hugging Face token. The current Space is public, so it may be left unset; add it only if the Space becomes private or gated.
+   - `HF_TOKEN`: optional server-side Hugging Face account token. Add it even for the public Space if you want requests authenticated against your HF account. The gateway sends it as `Authorization: Bearer ...`. It may help use account-level access/quota, but it does not reset ZeroGPU quota or guarantee unlimited runs. Create a token in Hugging Face Settings → Access Tokens, then store its full `hf_...` value here as a Back4App secret; never paste it into the repository or browser code.
    - ``VIZYON_SPACE_URL`: default `https://vizyon2027-vizyon-ollama.hf.space` (the working VİZYON Ollama Space). `HF_MODEL` is retained for response metadata.
    - `HF_API_URL`: default Hugging Face OpenAI-compatible chat-completions router URL.
 5. Deploy and test `GET /health` and `GET /`. Then configure the deployed gateway URL in the AETHRION frontend only if you intend to call this standalone gateway directly; the current AETHRION Parse Cloud Code adapter calls the HF Space itself.
