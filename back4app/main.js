@@ -6,7 +6,7 @@ app.use(express.json({ limit: "1mb" }));
 const PORT = Number(process.env.PORT || 8080);
 const HF_TOKEN = process.env.HF_TOKEN || "";
 const HF_MODEL = process.env.HF_MODEL || "Qwen/Qwen2.5-1.5B-Instruct";
-const VIZYON_SPACE_URL = (process.env.VIZYON_SPACE_URL || "https://vizyon2027-vizyon-ollama.hf.space").replace(/\\/$/, "");
+const VIZYON_SPACE_URL = (process.env.VIZYON_SPACE_URL || "https://vizyon2027-vizyon-ollama.hf.space").replace(/\/$/, "");
 const HF_API_URL = process.env.HF_API_URL || "https://router.huggingface.co/v1/chat/completions";
 
 const SYSTEM_PROMPTS = {
@@ -35,7 +35,7 @@ app.use("/api/", (req, res, next) => {
 
 app.get("/api/models", (_req, res) => res.json({ object: "list", data: [{ id: "vizyon-ollama", object: "model", owned_by: "VİZYON", provider: "Hugging Face Space", languages: "multilingual" }] }));
 
-app.post("/api/chat", async (req, res) => {
+async function chatHandler(req, res) {
   try {
     const { message, history = [], mode = "chat", max_tokens = 256 } = req.body || {};
     if (typeof message !== "string" || !message.trim()) {
@@ -73,6 +73,21 @@ app.post("/api/chat", async (req, res) => {
     const status = err?.name === "TimeoutError" ? 504 : 500;
     return res.status(status).json({ error: status === 504 ? "Model request timed out." : "Internal server error." });
   }
+}
+
+app.post("/api/chat", chatHandler);
+app.post("/v1/chat/completions", async (req, res) => {
+  const body = req.body || {};
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const lastUser = [...messages].reverse().find(x => x && x.role === "user" && typeof x.content === "string");
+  if (!lastUser) return res.status(400).json({ error: { message: "messages must include a user message" } });
+  const history = messages.filter(x => x && ["user", "assistant"].includes(x.role) && x !== lastUser && typeof x.content === "string").slice(-8);
+  req.body = { message: lastUser.content, history, mode: body.mode || "chat", max_tokens: body.max_tokens || 128 };
+  const sendJson = res.json.bind(res);
+  res.json = payload => payload && typeof payload.answer === "string"
+    ? sendJson({ id: "chatcmpl-vizyon", object: "chat.completion", created: Math.floor(Date.now()/1000), model: body.model || "vizyon-ollama", choices: [{ index: 0, message: { role: "assistant", content: payload.answer }, finish_reason: "stop" }] })
+    : sendJson(payload);
+  return chatHandler(req, res);
 });
 
 app.listen(PORT, "0.0.0.0", () => console.log("VİZYON Back4App API listening on port " + PORT));
