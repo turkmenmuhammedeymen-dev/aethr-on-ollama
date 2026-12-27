@@ -5,7 +5,7 @@ app.use(express.json({ limit: "1mb" }));
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", process.env.ALLOWED_ORIGIN || "*");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,X-HF-Authorization");
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
 });
@@ -48,7 +48,7 @@ async function chatHandler(req, res) {
     if (typeof message !== "string" || !message.trim()) {
       return res.status(400).json({ error: "message must be a non-empty string" });
     }
-    // HF_TOKEN is optional for a public Space; set it only for private/gated inference.
+    // X-HF-Authorization bills ZeroGPU usage to the token owner. Keep this token server-side only.
     const system = SYSTEM_PROMPTS[mode] || SYSTEM_PROMPTS.chat;
     const safeHistory = Array.isArray(history)
       ? history.slice(-8).filter(x => x && ["user", "assistant"].includes(x.role) && typeof x.content === "string")
@@ -58,7 +58,7 @@ async function chatHandler(req, res) {
     const safeLimit = Math.max(32, Math.min(192, Number(max_tokens) || 128));
     const response = await fetch(VIZYON_SPACE_URL + "/run/respond", {
       method: "POST",
-      headers: Object.assign({ "Content-Type": "application/json" }, HF_TOKEN ? { "Authorization": "Bearer " + HF_TOKEN } : {}),
+      headers: Object.assign({ "Content-Type": "application/json" }, HF_TOKEN ? { "X-HF-Authorization": "Bearer " + HF_TOKEN } : {}),
       body: JSON.stringify({ data: [message.trim().slice(0, 12000), safeHistory, task, safeLimit] }),
       signal: AbortSignal.timeout(90000)
     });
